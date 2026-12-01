@@ -1,4 +1,5 @@
 import os
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -72,3 +73,28 @@ def test_unknown_config_keys_are_rejected(tmp_path):
     config.write_text("max_step: 3\n")
     with pytest.raises(SystemExit, match="unknown option"):
         run_isg.parse_args(REQUIRED + ["--config", str(config)])
+
+
+@pytest.mark.parametrize(
+    "child_codes, expected",
+    [
+        ([0, 0], run_isg.EXIT_SUCCESS),
+        ([0, 2], run_isg.EXIT_FAILURE),
+        ([2, 4], run_isg.EXIT_ERROR),
+        ([0, -11], run_isg.EXIT_ERROR),  # an instance process killed by SIGSEGV
+        ([2, -9], run_isg.EXIT_ERROR),  # ... or by SIGKILL (out of memory)
+        ([0, 1], run_isg.EXIT_ERROR),  # an uncaught exception outside InstanceRun
+    ],
+)
+def test_run_task_exit_code_counts_crashed_instances_as_errors(tmp_path, monkeypatch, child_codes, expected):
+    records = [
+        SimpleNamespace(subtask="s", instance=i, instance_id=f"i{i}", path=lambda kind, i=i: f"i{i}-tro_state.json")
+        for i in range(len(child_codes))
+    ]
+    monkeypatch.setattr(run_isg, "resolve", lambda *a, **k: records)
+    codes = iter(child_codes)
+    monkeypatch.setattr(run_isg.subprocess, "run", lambda cmd: SimpleNamespace(returncode=next(codes)))
+    args = run_isg.parse_args(
+        REQUIRED + ["--instance-indices", *map(str, range(len(child_codes))), "--out", str(tmp_path)]
+    )
+    assert run_isg.run_task(args) == expected

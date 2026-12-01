@@ -400,7 +400,11 @@ def run_task(args: argparse.Namespace) -> int:
             "--instance",
             rec.path("tro_state"),
         ]
-        codes.append(subprocess.run(cmd).returncode)
+        code = subprocess.run(cmd).returncode
+        if code not in (EXIT_SUCCESS, EXIT_FAILURE, EXIT_ERROR):  # e.g. -11: killed by a signal before its verdict
+            log.error("%s: the instance process exited with code %d; counted as an error", rec.instance_id, code)
+            code = EXIT_ERROR
+        codes.append(code)
     return max(codes)
 
 
